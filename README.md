@@ -1,6 +1,21 @@
 # WhooshMyGarmin
 
-WhooshMyGarmin is a local tool for inspecting FIT activity files. Its first command shows the recording device, firmware when identifiable, session start times, sport IDs, and message counts. The longer-term goal is to synchronize indoor rides from MyWhoosh to Garmin Connect using a profile extracted from the rider’s own Garmin device.
+WhooshMyGarmin syncs indoor rides from MyWhoosh to Garmin Connect using a Garmin device profile you choose. You can use it in two ways:
+
+- **macOS menu bar app** — sign in, choose a device profile, and sync rides from the graphical interface. Follow the [macOS installation instructions](#one-command-install-on-macos).
+- **Standalone core CLI** — run the same sync engine from a terminal on macOS, Windows, or Linux. You can also inspect and transform local activity files. Follow the [CLI setup](#use-the-core-cli).
+
+## Use the core CLI
+
+With uv installed, run these commands from the repository root. This installs only the Python core. The menu bar app is optional.
+
+```sh
+cd core
+uv sync --locked --no-dev
+uv run --no-sync whooshmygarmin --help
+```
+
+See [Synchronize to Garmin Connect](#synchronize-to-garmin-connect) for sign-in, device selection, and your first sync.
 
 ## One-command install on macOS
 
@@ -142,3 +157,7 @@ WhooshMyGarmin is independent of MyWhoosh, Garmin, Zwift and other fitness platf
 - [Architecture and CLI protocol](docs/architecture.md)
 - [Integration research and licensing](docs/integrations.md)
 - [Development and local verification](docs/development.md)
+
+## Credits
+
+Thanks to **cyberjunky** and the contributors to **python-garminconnect**. WhooshMyGarmin uses their library to authenticate with Garmin Connect and upload activities. [python-garminconnect on GitHub](https://github.com/cyberjunky/python-garminconnect)
