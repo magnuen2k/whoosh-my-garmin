@@ -1,0 +1,36 @@
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "whooshmygarmin"
+version = "0.1.0"
+description = "Local FIT activity inspection for WhooshMyGarmin"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["garminconnect==0.3.20", "garmin-fit-sdk==21.222.0"]
+
+[dependency-groups]
+dev = [
+    "basedpyright==1.27.1",
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[project.scripts]
+whooshmygarmin = "whooshmygarmin.cli:main"
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+
+[tool.basedpyright]
+include = ["src"]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

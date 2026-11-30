@@ -1,0 +1,1 @@
+"""WhooshMyGarmin local activity tools."""

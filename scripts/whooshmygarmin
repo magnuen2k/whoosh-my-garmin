@@ -1,0 +1,61 @@
+#!/bin/bash
+# Build and run the macOS menu bar app from a source checkout.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+apps="${WHOOSHMYGARMIN_APPLICATIONS_DIR:-$HOME/Applications}"
+app="$apps/WhooshMyGarmin.app"
+usage() { echo "Usage: ./scripts/whooshmygarmin {install|update|start}"; }
+fail() { echo "$*" >&2; exit 1; }
+[[ $# == 1 ]] || { usage; exit 2; }
+case "$1" in
+    start)
+        [[ -x "$app/Contents/MacOS/WhooshMyGarmin" ]] || fail "Install WhooshMyGarmin first with ./scripts/whooshmygarmin install."
+        exec open "$app"
+        ;;
+    install|update) ;;
+    --help|-h) usage; exit 0 ;;
+    *) usage; exit 2 ;;
+esac
+[[ "$(uname -s)" == Darwin ]] || fail "The menu bar app requires macOS."
+command -v uv >/dev/null || fail "Install uv, then run this command again. See the README."
+xcrun --find swiftc >/dev/null || fail "Install Apple's developer tools with xcode-select --install."
+[[ "$apps" == /* ]] || fail "Choose an absolute Applications directory."
+mkdir -p "$apps"
+builds="$apps/.whooshmygarmin-builds"
+if [[ -e "$app" || -L "$app" ]]; then
+    [[ -L "$app" && "$(readlink "$app")" == "$builds"/build.*/WhooshMyGarmin.app ]] || fail "An unmanaged $app already exists. Move it aside before installing."
+fi
+if [[ "$1" == update ]]; then
+    [[ -L "$app" ]] || fail "Install WhooshMyGarmin before updating."
+    cd "$root"
+    [[ "$(git rev-parse --show-toplevel 2>/dev/null || true)" == "$root" ]] || fail "This source folder is not a Git checkout. Download the updated source and run ./scripts/whooshmygarmin install."
+    [[ -z "$(git status --porcelain)" ]] || fail "Your checkout has local changes. Use install to build them, or commit them before updating."
+    git rev-parse --verify '@{upstream}' >/dev/null || fail "Configure a tracked Git branch, or use install to rebuild the current source."
+    git pull --ff-only
+    # Build using the installer from the updated checkout.
+    exec "$root/scripts/whooshmygarmin" install
+fi
+mkdir -p "$builds"
+generation="$(mktemp -d "$builds/build.XXXXXXXX")"
+# Only remove the new build on failure, never a published generation.
+cleanup() {
+    if [[ "$(readlink "$app" || true)" != "$generation/WhooshMyGarmin.app" ]]; then
+        rm -rf "$generation"
+    fi
+}
+trap cleanup EXIT
+UV_PROJECT_ENVIRONMENT="$generation/core" uv sync --python 3.12 --project "$root/core" --locked --no-dev --no-editable
+WHOOSHMYGARMIN_CORE_BIN="$generation/core/bin/whooshmygarmin" WHOOSHMYGARMIN_BUILD_DIR="$generation" "$root/apps/macos/build.sh"
+codesign --verify --strict "$generation/WhooshMyGarmin.app"
+"$generation/core/bin/whooshmygarmin" --version
+# Use replace(2) so the previous installation stays available throughout a build.
+"$generation/core/bin/python" - "$generation" "$app" <<'PY'
+import os
+import sys
+from pathlib import Path
+build = Path(sys.argv[1])
+link = build / "installed-link"
+link.symlink_to(build / "WhooshMyGarmin.app")
+os.replace(link, sys.argv[2])
+PY
+echo "Installed $app. Quit any running WhooshMyGarmin instance, then run ./scripts/whooshmygarmin start."

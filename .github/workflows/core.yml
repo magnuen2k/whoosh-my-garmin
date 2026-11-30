@@ -1,0 +1,35 @@
+name: Core
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+          working-directory: core
+      - run: uv sync --locked
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked ruff check .
+      - run: uv run --locked basedpyright
+      - run: uv run --locked python -m pytest -q
+      - run: uv build
+      - name: Inspect a sample using the installed wheel
+        shell: bash
+        run: |
+          uv run --locked python tests/sample.py sample.fit
+          uv venv wheel-test
+          uv pip install --python wheel-test dist/*.whl
+          uv run --no-project --python wheel-test python -m whooshmygarmin fit inspect sample.fit --json
