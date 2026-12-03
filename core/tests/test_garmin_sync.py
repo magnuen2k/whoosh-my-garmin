@@ -386,3 +386,73 @@ def test_job_receipt_verified_against_remote_original(tmp_path):
     api.upload_activity.assert_called_once()
     api.download_activity.return_value = b"different"
     assert garmin.upload(api, path) == ("unconfirmed", None)
+
+
+def _job_receipt_api(path):
+    """A Garmin double whose upload returns only a job receipt, as Garmin often does."""
+    from whooshmygarmin.inspection import inspect_file
+
+    api = MagicMock()
+    api.upload_activity.return_value = {"detailedImportResult": {"uploadId": 111}}
+    api.get_activities_by_date.return_value = []
+    api.download_activity.return_value = path.read_bytes()
+    listed = {
+        "activityId": 222,
+        "startTimeGMT": inspect_file(path).sessions[0].start_time,
+    }
+    return api, listed
+
+
+def test_job_receipt_confirmed_once_garmin_finishes_processing(tmp_path, pauses):
+    path = tmp_path / "ride.fit"
+    path.write_bytes(segment(activity_records()))
+    api, listed = _job_receipt_api(path)
+    api.get_activities_by_date.side_effect = [[], [listed]]
+
+    assert garmin.upload(api, path) == ("synced", "222")
+    assert pauses == [garmin.LOOKUP_DELAYS[0]]
+    api.upload_activity.assert_called_once()
+
+
+def test_unclear_receipt_gives_up_after_bounded_lookups(tmp_path, pauses):
+    path = tmp_path / "ride.fit"
+    path.write_bytes(segment(activity_records()))
+    api, _ = _job_receipt_api(path)
+
+    assert garmin.upload(api, path) == ("unconfirmed", None)
+    assert pauses == list(garmin.LOOKUP_DELAYS)
+    assert api.get_activities_by_date.call_count == 1 + len(garmin.LOOKUP_DELAYS)
+    api.upload_activity.assert_called_once()
+
+
+def test_unclear_receipt_without_start_time_does_not_wait(tmp_path, pauses):
+    path = tmp_path / "ride.fit"
+    path.write_bytes(b"not a fit file")
+    api = MagicMock()
+    api.upload_activity.return_value = {"detailedImportResult": {"uploadId": 111}}
+
+    assert garmin.upload(api, path) == ("unconfirmed", None)
+    assert pauses == []
+    api.get_activities_by_date.assert_not_called()
+
+
+def test_sync_confirms_pending_upload_without_reuploading(tmp_path, monkeypatch):
+    monkeypatch.setenv("WHOOSHMYGARMIN_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sync, "credential", lambda _: "mock")
+    monkeypatch.setattr(sync.mywhoosh, "rides", lambda _: iter([]))
+    path = tmp_path / "ride.fit"
+    path.write_bytes(segment(activity_records()))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    api, listed = _job_receipt_api(path)
+    monkeypatch.setattr(garmin, "restore", lambda: api)
+    sync.setup()
+    assert sync.send(api, path, "mywhoosh-7", digest, None)["status"] == "unconfirmed"
+
+    api.get_activities_by_date.return_value = [listed]
+    sync.synchronize(None, True)
+    assert sync.history()[0]["status"] == "unconfirmed"
+
+    sync.synchronize(None, False)
+    confirmed = sync.history()[0]
+    assert (confirmed["status"], confirmed["destination_id"]) == ("synced", "222")
+    api.upload_activity.assert_called_once()

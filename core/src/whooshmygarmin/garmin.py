@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import time
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,6 +16,15 @@ from typing import Any, cast
 from .credentials import credential
 from .inspection import inspect_file
 from .mywhoosh import ProviderError, json_object
+
+# Garmin often accepts an upload before it has processed it and then returns only a
+# job receipt. After such a reply, look for the finished activity again after these
+# waits (seconds), about half a minute in total, before recording it as unconfirmed.
+LOOKUP_DELAYS = (5.0, 10.0, 15.0)
+
+
+def pause(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 def client(*args: str, **kwargs: object) -> Any:
@@ -148,16 +158,46 @@ def upload(api: Any, path: Path) -> tuple[str, str | None]:
         pass
     # A completed upload may return only an import job receipt. Look for the
     # exact original without ever repeating the upload.
+    if _session_start(path) is None:
+        return "unconfirmed", None
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "unconfirmed", None
+    for delay in (0.0, *LOOKUP_DELAYS):
+        if delay:
+            pause(delay)
+        ident = find_uploaded(api, path, digest)
+        if ident:
+            return "synced", ident
+    return "unconfirmed", None
+
+
+def _session_start(path: Path) -> datetime | None:
     try:
         sessions = inspect_file(path).sessions
-        if not sessions or not sessions[0].start_time:
-            return "unconfirmed", None
-        start = datetime.fromisoformat(sessions[0].start_time)
+    except Exception:
+        return None
+    if not sessions or not sessions[0].start_time:
+        return None
+    return datetime.fromisoformat(sessions[0].start_time)
+
+
+def find_uploaded(api: Any, path: Path, digest: str) -> str | None:
+    """Return the Garmin activity whose original file has this digest, if listed yet.
+
+    Uses the saved FIT at path for the start time, then compares Garmin's original
+    file with the digest recorded for the transfer. Read-only: it never
+    uploads. Any failure counts as "not found", so the transfer stays unconfirmed.
+    """
+    start = _session_start(path)
+    if start is None:
+        return None
+    try:
         day = start.date()
         rows = api.get_activities_by_date(
             (day - timedelta(days=1)).isoformat(), (day + timedelta(days=1)).isoformat()
         )
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
         for row in rows:
             timestamp = row.get("startTimeGMT")
             if not isinstance(timestamp, str):
@@ -172,10 +212,10 @@ def upload(api: Any, path: Path) -> tuple[str, str | None]:
                 and ident.isdecimal()
                 and matches_original(api, ident, digest)
             ):
-                return "synced", ident
+                return ident
     except Exception:
-        pass
-    return "unconfirmed", None
+        return None
+    return None
 
 
 def matches_original(api: Any, activity_id: str, digest: str) -> bool:
