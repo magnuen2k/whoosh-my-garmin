@@ -3,152 +3,226 @@ import SwiftUI
 private enum Tab: String, CaseIterable { case overview = "Overview", activities = "Activities", settings = "Settings" }
 
 struct Panel: View {
+    static let symbol = "arrow.triangle.2.circlepath"
+
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: Dashboard
     @State private var tab = Tab.overview
     @State private var platform = Platform.mywhoosh
-    private let symbol = "arrow.triangle.2.circlepath"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 38, height: 38)
-                    .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 11))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("WhooshMyGarmin").font(.system(size: 23, weight: .semibold))
-                    if let date = model.lastCheck {
-                        HStack(spacing: 3) { Text("Last checked"); Text(date, style: .relative); Text("ago") }
-                            .foregroundStyle(.secondary)
-                    } else { Text("No sync run yet").foregroundStyle(.secondary) }
-                }
-                Spacer()
-                Button { tab = .settings } label: { Image(systemName: "gearshape").font(.title3) }
-                    .buttonStyle(.plain).help("Settings").accessibilityLabel("Settings")
-            }
-            HStack(spacing: 4) {
-                ForEach(Tab.allCases, id: \.self) { item in
-                    Button { tab = item } label: {
-                        Text(item.rawValue).fontWeight(.medium).padding(.horizontal, 13).padding(.vertical, 7)
-                            .background(tab == item ? Color.primary.opacity(0.055) : .clear, in: Capsule())
-                    }.buttonStyle(.plain).foregroundStyle(tab == item ? .primary : .secondary)
-                }
-            }
+        VStack(alignment: .leading, spacing: Theme.Space.l) {
+            header
+            tabBar
             switch tab {
             case .overview: overview
+            case .activities: ActivityBrowser { open("sync-history") }
             case .settings:
                 AccountsView(platform: $platform, model: model)
-                Button("Device profiles…") { openProfiles() }
-            case .activities: ActivityBrowser()
+                Button { open("profiles") } label: { Label("Device profiles…", systemImage: "applewatch") }
             }
-            if !model.notice.isEmpty {
-                HStack(alignment: .top) {
-                    Text(model.notice).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button { model.notice = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss")
-                }
+            if let notice = model.notice {
+                NoticeBanner(notice: notice) { model.notice = nil }
             }
-            Divider()
-            HStack {
-                Text("WhooshMyGarmin v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"))
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.plain).disabled(model.running)
-            }.font(.caption).foregroundStyle(.secondary)
-        }.padding(14).frame(width: 350)
+            footer
+        }
+        .padding(Theme.Space.l)
+        .frame(width: Theme.panelWidth)
         .background(Color(nsColor: .windowBackgroundColor))
+        .tint(Theme.accent)
+        .animation(.easeOut(duration: 0.2), value: model.notice)
         .task { await model.refresh() }
     }
 
-    private func openProfiles() {
-        openWindow(id: "profiles")
-        NSApp.activate(ignoringOtherApps: true)
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: Self.symbol)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("WhooshMyGarmin").font(.headline)
+                syncStatus.font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var syncStatus: some View {
+        if model.running {
+            Text("Syncing…")
+        } else if let date = model.lastCheck {
+            Text("Checked \(date, style: .relative) ago")
+        } else {
+            Text("Not synced yet")
+        }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 2) {
+            ForEach(Tab.allCases, id: \.self) { item in
+                let selected = tab == item
+                Button { tab = item } label: {
+                    Text(item.rawValue)
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(selected ? Color.primary.opacity(0.08) : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selected ? .primary : .secondary)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 
     @ViewBuilder private var overview: some View {
         VStack(spacing: 0) {
-            ForEach(Platform.allCases) { item in
-                if item == .garmin { Divider().padding(.horizontal, 12) }
-                Button { platform = item; tab = .settings } label: {
-                    HStack {
-                        Image(systemName: item == .mywhoosh ? "figure.outdoor.cycle" : "triangle.fill")
-                            .foregroundStyle(item == .mywhoosh ? Color.orange : .primary).frame(width: 23)
-                        Text(item.title).fontWeight(.semibold)
-                        Spacer()
-                        let state = model.statuses[item]
-                        Image(systemName: state == "Connected" ? "checkmark.circle" : state == "Session saved" ? "key.fill" : "circle.dashed")
-                            .foregroundStyle(state == "Connected" ? Color.green : .secondary)
-                            .accessibilityLabel(state ?? "Checking").help(state ?? "Checking")
-                    }.padding(12).frame(height: 54).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
-        }.background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        VStack(alignment: .leading, spacing: 12) {
-            Text("DEVICE PROFILE").font(.caption).foregroundStyle(.secondary)
-            Button { openProfiles() } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "applewatch").font(.title2)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.profile ?? "Device profiles…").fontWeight(.semibold)
-                        Text(model.profile == nil ? "View or import a Garmin profile" : "View saved profiles").foregroundStyle(.secondary)
-                    }
-                }
-            }.buttonStyle(.plain)
+            accountStep(.mywhoosh, position: .first)
+            PipelineStep(
+                symbol: "applewatch",
+                title: model.profile ?? "Choose a device",
+                status: StatusLabel(text: model.profile == nil ? "No device profile" : "Device profile",
+                                    color: model.profile == nil ? Theme.muted : Theme.accent),
+                position: .middle,
+                flowing: model.running
+            ) { open("profiles") }
+            accountStep(.garmin, position: .last)
         }
-        Divider()
-        Toggle(isOn: $model.automatic) {
-            VStack(alignment: .leading, spacing: 4) {
+        .surface()
+        .animation(.easeOut(duration: 0.3), value: model.running)
+        automaticSync
+        syncButton
+    }
+
+    private func accountStep(_ item: Platform, position: PipelineStep.Position) -> PipelineStep {
+        let state = model.statuses[item] ?? .unknown
+        return PipelineStep(
+            symbol: item.symbol,
+            symbolColor: item.symbolColor,
+            title: item.title,
+            status: StatusLabel(text: state.label, color: state.color),
+            position: position,
+            flowing: model.running
+        ) {
+            platform = item
+            tab = .settings
+        }
+    }
+
+    private var automaticSync: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("Automatic sync").fontWeight(.semibold)
-                Text("Every 5 minutes").foregroundStyle(.secondary)
+                Text(model.automatic ? "Every \(Int(Dashboard.syncInterval / 60)) minutes while open" : "Off")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-        }.toggleStyle(.switch).tint(.green)
+            Spacer()
+            Toggle("Automatic sync", isOn: $model.automatic)
+                .toggleStyle(.switch)
+                .labelsHidden()
+        }
+        .padding(.horizontal, Theme.Space.xs)
+    }
+
+    private var syncButton: some View {
         Button { Task { await model.sync() } } label: {
-            Label(model.running ? "Syncing…" : "Sync now", systemImage: symbol)
-                .fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain).disabled(model.running)
+            HStack(spacing: 6) {
+                if model.running {
+                    ProgressView().controlSize(.small).colorScheme(.dark)
+                } else {
+                    Image(systemName: Self.symbol)
+                }
+                Text(model.running ? "Syncing…" : "Sync now")
+            }
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        .disabled(model.running)
+    }
+
+    private var footer: some View {
+        VStack(spacing: Theme.Space.s) {
+            Divider()
+            HStack {
+                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("q")
+                    .disabled(model.running)
+                    .help(model.running ? "Wait for the sync to finish" : "Quit WhooshMyGarmin")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func open(_ id: String) {
+        openWindow(id: id)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
-private struct ActivityBrowser: View {
-    @Environment(\.openWindow) private var openWindow
-    @State private var platform = Platform.mywhoosh
-    @State private var items: [Activity] = []
-    @State private var status = ""
-    @State private var reload = UUID()
+/// One stop on the MyWhoosh → device profile → Garmin Connect rail.
+private struct PipelineStep: View {
+    enum Position { case first, middle, last }
+
+    private static let rowHeight: CGFloat = 54
+    private static let nodeSize: CGFloat = 30
+
+    let symbol: String
+    var symbolColor: Color = .primary
+    let title: String
+    let status: StatusLabel
+    let position: Position
+    let flowing: Bool
+    let action: () -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker("Account", selection: $platform) {
-                ForEach(Platform.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented)
-            if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
-            if !items.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(items) { activity in
-                            VStack(alignment: .leading) {
-                                Text(activity.name).fontWeight(.medium)
-                                if let date = activity.start_time { Text(date).font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 240)
-            }
-            HStack {
-                Button("Refresh") { reload = UUID() }
-                Spacer()
-                Button("Sync history…") {
-                    openWindow(id: "sync-history")
-                    NSApp.activate(ignoringOtherApps: true)
+        Button(action: action) {
+            HStack(spacing: Theme.Space.m) {
+                node
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).fontWeight(.semibold).lineLimit(1)
+                    status
                 }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-        }.task(id: platform.rawValue + reload.uuidString) {
-            items = []; status = "Loading activities…"
-            do {
-                let reply = try await Core.run(["activities", "list", "--provider", platform.rawValue, "--limit", "10"])
-                guard !Task.isCancelled else { return }
-                items = reply.activities ?? []
-                status = items.isEmpty ? "No activities found." : ""
-            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+            .padding(.horizontal, Theme.Space.m)
+            .frame(height: Self.rowHeight)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+    }
+
+    private var node: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                segment(hidden: position == .first)
+                Color.clear.frame(height: Self.nodeSize)
+                segment(hidden: position == .last)
+            }
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(symbolColor)
+                .frame(width: Self.nodeSize, height: Self.nodeSize)
+                .background(Color.primary.opacity(0.06), in: Circle())
+                .overlay(Circle().strokeBorder(flowing ? Theme.accent : Theme.hairline))
+                .accessibilityHidden(true)
+        }
+        .frame(width: Self.nodeSize, height: Self.rowHeight)
+    }
+
+    private func segment(hidden: Bool) -> some View {
+        Rectangle()
+            .fill(hidden ? Color.clear : (flowing ? Theme.accent : Theme.rail))
+            .frame(width: 1.5)
     }
 }
