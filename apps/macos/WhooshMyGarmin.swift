@@ -10,11 +10,14 @@ enum Platform: String, CaseIterable, Identifiable {
 
 @main
 struct WhooshMyGarminApp: App {
-    private let dashboard = Dashboard()
+    @StateObject private var dashboard = Dashboard()
     var body: some Scene {
-        MenuBarExtra("WhooshMyGarmin", systemImage: "arrow.triangle.2.circlepath") {
+        MenuBarExtra {
             Panel(model: dashboard)
-        }.menuBarExtraStyle(.window)
+        } label: {
+            MenuBarIcon(model: dashboard)
+        }
+        .menuBarExtraStyle(.window)
         Window("Sync history", id: "sync-history") {
             SyncHistoryView()
         }
@@ -27,6 +30,17 @@ struct WhooshMyGarminApp: App {
             ProfileImportView(model: dashboard)
         }
         .windowResizability(.contentSize)
+    }
+}
+
+/// The menu bar symbol. It gains an exclamation mark when the last sync failed,
+/// so a paused automatic sync is visible without opening the panel.
+private struct MenuBarIcon: View {
+    @ObservedObject var model: Dashboard
+
+    var body: some View {
+        Image(systemName: model.syncFailed ? "exclamationmark.arrow.triangle.2.circlepath" : Panel.symbol)
+            .accessibilityLabel(model.syncFailed ? "WhooshMyGarmin, last sync failed" : "WhooshMyGarmin")
     }
 }
 
