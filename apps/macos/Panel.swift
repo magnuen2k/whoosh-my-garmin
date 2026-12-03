@@ -4,6 +4,7 @@ private enum Tab: String, CaseIterable { case overview = "Overview", activities 
 
 struct Panel: View {
     static let symbol = "arrow.triangle.2.circlepath"
+    private static let statusRefresh: TimeInterval = 30
 
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: Dashboard
@@ -52,10 +53,12 @@ struct Panel: View {
     @ViewBuilder private var syncStatus: some View {
         if model.running {
             Text("Syncing…")
-        } else if let date = model.lastCheck {
-            Text("Checked \(date, style: .relative) ago")
+        } else if model.syncFailed {
+            Text("Last sync failed").foregroundStyle(.red)
         } else {
-            Text("Not synced yet")
+            TimelineView(.periodic(from: .now, by: Self.statusRefresh)) { context in
+                Text(SyncSummary.text(lastUpload: model.lastUpload, lastCheck: model.lastCheck, now: context.date))
+            }
         }
     }
 
@@ -224,5 +227,25 @@ private struct PipelineStep: View {
         Rectangle()
             .fill(hidden ? Color.clear : (flowing ? Theme.accent : Theme.rail))
             .frame(width: 1.5)
+    }
+}
+
+/// The header's one-line summary, such as "Uploaded 2 hr. ago · checked 3 min. ago".
+enum SyncSummary {
+    private static let formatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
+
+    static func text(lastUpload: Date?, lastCheck: Date?, now: Date) -> String {
+        guard let lastCheck else { return "Not synced yet" }
+        let checked = "checked " + relative(lastCheck, now: now)
+        guard let lastUpload else { return checked.prefix(1).uppercased() + checked.dropFirst() }
+        return "Uploaded \(relative(lastUpload, now: now)) · \(checked)"
+    }
+
+    private static func relative(_ date: Date, now: Date) -> String {
+        now.timeIntervalSince(date) < 60 ? "just now" : formatter.localizedString(for: date, relativeTo: now)
     }
 }

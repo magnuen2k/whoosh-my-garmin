@@ -49,12 +49,20 @@ final class Dashboard: ObservableObject {
             schedule()
         }
     }
-    @Published var lastCheck: Date?
+    /// When the app last completed a sync run without an error.
+    @Published private(set) var lastCheck: Date?
+    /// When a sync run last uploaded at least one ride.
+    @Published private(set) var lastUpload: Date?
+    /// The most recent sync run failed. Drives the menu bar warning icon.
+    @Published private(set) var syncFailed: Bool
     private var timer: Timer?
 
     init() {
-        automatic = UserDefaults.standard.bool(forKey: "automaticSync")
-        lastCheck = UserDefaults.standard.object(forKey: "lastSyncCheck") as? Date
+        let defaults = UserDefaults.standard
+        automatic = defaults.bool(forKey: "automaticSync")
+        lastCheck = defaults.object(forKey: "lastSyncCheck") as? Date
+        lastUpload = defaults.object(forKey: "lastUpload") as? Date
+        syncFailed = defaults.bool(forKey: "lastSyncFailed")
         schedule()
     }
 
@@ -62,7 +70,7 @@ final class Dashboard: ObservableObject {
         timer?.invalidate()
         guard automatic else { return }
         timer = Timer.scheduledTimer(withTimeInterval: Self.syncInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.sync() }
+            Task { @MainActor in await self?.sync(manual: false) }
         }
     }
 
@@ -112,22 +120,38 @@ final class Dashboard: ObservableObject {
         return try await activateProfile(id)
     }
 
-    func sync() async {
+    /// Runs one sync. Automatic runs that find nothing new keep the last message on
+    /// screen, so an upload or a failure is still there when the panel is opened.
+    func sync(manual: Bool = true) async {
         guard !running else { return }
         running = true
         defer { running = false }
         do {
             let result = try await Core.request(["sync"], as: SyncResult.self)
             let count = result.activities.filter { $0.status == "synced" && $0.skipped != true }.count
-            notice = count == 0
-                ? Notice(text: "No new rides to upload.", tone: .info)
-                : Notice(text: "Uploaded \(count) \(count == 1 ? "ride" : "rides") to Garmin Connect.", tone: .success)
-            lastCheck = Date()
-            UserDefaults.standard.set(lastCheck, forKey: "lastSyncCheck")
+            let finished = Date()
+            record(failed: false)
+            lastCheck = finished
+            UserDefaults.standard.set(finished, forKey: "lastSyncCheck")
+            if count > 0 {
+                lastUpload = finished
+                UserDefaults.standard.set(finished, forKey: "lastUpload")
+                notice = Notice(text: "Uploaded \(count) \(count == 1 ? "ride" : "rides") to Garmin Connect.", tone: .success)
+            } else if manual {
+                notice = Notice(text: "No new rides to upload.", tone: .info)
+            } else if notice?.tone == .error {
+                notice = nil // The earlier failure no longer applies.
+            }
         } catch {
+            record(failed: true)
             let paused = automatic
             automatic = false
             notice = Notice(text: error.localizedDescription + (paused ? " Automatic sync paused." : ""), tone: .error)
         }
+    }
+
+    private func record(failed: Bool) {
+        syncFailed = failed
+        UserDefaults.standard.set(failed, forKey: "lastSyncFailed")
     }
 }
