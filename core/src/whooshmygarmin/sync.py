@@ -135,13 +135,37 @@ def manual(path: Path) -> dict[str, object]:
     return send(garmin.restore(), copy, "file-" + digest, digest, None)
 
 
+def confirm_pending() -> Any:
+    """Look again for uploads Garmin had not finished processing. Never re-uploads.
+
+    Returns the Garmin session it opened, or None when nothing was pending.
+    """
+    with database() as db:
+        schema(db)
+        pending = db.execute(
+            "SELECT digest, path FROM transfers WHERE status='unconfirmed'"
+        ).fetchall()
+    if not pending:
+        return None
+    api = garmin.restore()
+    for digest, path in pending:
+        ident = garmin.find_uploaded(api, Path(path), digest)
+        if ident:
+            with database() as db:
+                db.execute(
+                    "UPDATE transfers SET status='synced',destination_id=?,updated=? WHERE digest=? AND status='unconfirmed'",
+                    (ident, now(), digest),
+                )
+    return api
+
+
 def synchronize(activity: str | None, dry: bool) -> dict[str, object]:
     cutoff = setup()
     token = credential("get")
     if not token:
         raise mywhoosh.auth_required()
     results: list[dict[str, object]] = []
-    api = None
+    api = None if dry else confirm_pending()
     for ride in mywhoosh.rides(token):
         if activity and ride.id != activity:
             continue
