@@ -9,14 +9,40 @@ private struct SyncResult: Decodable {
     let activities: [Item]
 }
 
+/// What the app knows about a saved sign-in for one platform.
+enum SessionState: Equatable {
+    case unknown, signedOut, saved, connected
+
+    var isSignedIn: Bool { self == .saved || self == .connected }
+
+    var label: String {
+        switch self {
+        case .unknown: "Status unknown"
+        case .signedOut: "Not signed in"
+        case .saved: "Signed in"
+        case .connected: "Connected"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .unknown, .signedOut: Theme.muted
+        case .saved: .green.opacity(0.55)
+        case .connected: .green
+        }
+    }
+}
+
 @MainActor
 final class Dashboard: ObservableObject {
-    @Published var statuses: [Platform: String] = [:]
+    static let syncInterval: TimeInterval = 5 * 60
+
+    @Published var statuses: [Platform: SessionState] = [:]
     @Published private(set) var presets: [Reply.Preset] = []
     @Published private(set) var profiles: [Reply.Profile] = []
     var profile: String? { profiles.first(where: { $0.active })?.displayName }
     @Published var running = false
-    @Published var notice = ""
+    @Published var notice: Notice?
     @Published var automatic: Bool {
         didSet {
             UserDefaults.standard.set(automatic, forKey: "automaticSync")
@@ -35,7 +61,7 @@ final class Dashboard: ObservableObject {
     private func schedule() {
         timer?.invalidate()
         guard automatic else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: Self.syncInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.sync() }
         }
     }
@@ -44,11 +70,11 @@ final class Dashboard: ObservableObject {
         do {
             let data = try await Core.run(["status"])
             for (platform, saved) in [(Platform.mywhoosh, data.mywhoosh_session_saved), (.garmin, data.garmin_session_saved)] {
-                if saved != true { statuses[platform] = "Signed out" }
-                else if statuses[platform] != "Connected" { statuses[platform] = "Session saved" }
+                if saved != true { statuses[platform] = .signedOut }
+                else if statuses[platform] != .connected { statuses[platform] = .saved }
             }
-        } catch { notice = error.localizedDescription }
-        do { try await refreshProfile() } catch { notice = error.localizedDescription }
+        } catch { notice = .error(error) }
+        do { try await refreshProfile() } catch { notice = .error(error) }
     }
 
     func refreshProfile() async throws {
@@ -93,15 +119,15 @@ final class Dashboard: ObservableObject {
         do {
             let result = try await Core.request(["sync"], as: SyncResult.self)
             let count = result.activities.filter { $0.status == "synced" && $0.skipped != true }.count
-            notice = count == 0 ? "No new activities to upload." : "Uploaded \(count) activities."
+            notice = count == 0
+                ? Notice(text: "No new rides to upload.", tone: .info)
+                : Notice(text: "Uploaded \(count) \(count == 1 ? "ride" : "rides") to Garmin Connect.", tone: .success)
             lastCheck = Date()
             UserDefaults.standard.set(lastCheck, forKey: "lastSyncCheck")
         } catch {
-            notice = error.localizedDescription
-            if automatic {
-                automatic = false
-                notice += " Automatic sync paused."
-            }
+            let paused = automatic
+            automatic = false
+            notice = Notice(text: error.localizedDescription + (paused ? " Automatic sync paused." : ""), tone: .error)
         }
     }
 }
